@@ -15,7 +15,7 @@ let package = Package(
     dependencies: [
         .package(url: "https://github.com/ryanfrancesconi/spfk-mkvparser", from: "1.0.0"),
         .package(url: "https://github.com/ryanfrancesconi/spfk-base", from: "1.2.2"),
-        .package(url: "https://github.com/ryanfrancesconi/spfk-video", from: "1.1.0"),
+        .package(url: "https://github.com/ryanfrancesconi/spfk-video", from: "2.0.0"),
         .package(url: "https://github.com/ryanfrancesconi/spfk-testing", from: "1.1.0"),
     ],
     targets: [
