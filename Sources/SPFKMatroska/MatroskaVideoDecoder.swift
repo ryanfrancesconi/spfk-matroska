@@ -98,6 +98,11 @@ public final class MatroskaVideoDecoder {
     /// to no pictures at all throws ``MatroskaVideoDecoderError/decodeFailed(_:status:)`` with
     /// `noErr` instead of reading as empty.
     public func nextImage() throws -> MatroskaVideoFrame? {
+        precondition(
+            decodeFlags.isDisjoint(with: [._EnableAsynchronousDecompression, ._EnableTemporalProcessing]),
+            "DecodeResult is read when the decode call returns, so the output handler must run inside it"
+        )
+
         var hiddenInARow = 0
 
         while let frame = try nextVideoFrame() {

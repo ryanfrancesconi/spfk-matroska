@@ -43,7 +43,7 @@ public final class MatroskaSampleBufferReader: @unchecked Sendable {
 
     private let reader: MatroskaFrameReader
 
-    /// Driven from a feed queue rather than the actor that built it, so access is serialized here.
+    /// Driven from a feed task rather than the actor that built it, so access is serialized here.
     private let lock = NSLock()
 
     /// Opens `url` and prepares its first video track, and its first audio track if it has one.
