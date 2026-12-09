@@ -6,9 +6,9 @@ import SPFKBase
 
 /// Sample buffers in transit from the thread that read them to the one that will enqueue them.
 ///
-/// `CMSampleBuffer` is not `Sendable` on macOS. The unchecked conformance is a transfer, not a
-/// claim of thread safety: the reader keeps no reference once it has handed a buffer back.
-public struct MatroskaSampleBatch: @unchecked Sendable {
+/// `CMSampleBuffer` is not `Sendable`, so a batch crosses threads only as a `sending` result:
+/// the reader keeps no reference once it has handed a buffer back.
+public struct MatroskaSampleBatch {
     public let video: [CMSampleBuffer]
     public let audio: [CMSampleBuffer]
 
@@ -102,7 +102,7 @@ public final class MatroskaSampleBufferReader: @unchecked Sendable {
     /// from other tracks are skipped and still count, so a file full of them cannot spin.
     ///
     /// - Throws: ``MatroskaError``, ``MatroskaSampleBufferError``.
-    public func next(upTo count: Int) throws -> MatroskaSampleBatch {
+    public func next(upTo count: Int) throws -> sending MatroskaSampleBatch {
         lock.lock()
         defer { lock.unlock() }
 
