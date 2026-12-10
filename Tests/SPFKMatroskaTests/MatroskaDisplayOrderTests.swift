@@ -120,13 +120,13 @@ struct MatroskaDisplayLayerTests {
         while let frame = try reader.nextFrame() {
             guard frame.trackNumber == track.number, frame.data.isEmpty == false else { continue }
 
-            layer.enqueue(try frame.makeSampleBuffer(formatDescription: formatDescription))
+            layer.sampleBufferRenderer.enqueue(try frame.makeSampleBuffer(formatDescription: formatDescription))
             enqueued += 1
         }
 
         #expect(enqueued == 60)
-        #expect(layer.error == nil)
-        #expect(layer.status != .failed)
+        #expect(layer.sampleBufferRenderer.error == nil)
+        #expect(layer.sampleBufferRenderer.status != .failed)
     }
 
     /// A WebM whose codec this machine cannot decode must still be *accepted* by the layer - the
@@ -141,10 +141,10 @@ struct MatroskaDisplayLayerTests {
 
         while let frame = try reader.nextFrame() {
             guard frame.trackNumber == track.number, frame.data.isEmpty == false else { continue }
-            layer.enqueue(try frame.makeSampleBuffer(formatDescription: formatDescription))
+            layer.sampleBufferRenderer.enqueue(try frame.makeSampleBuffer(formatDescription: formatDescription))
         }
 
-        #expect(layer.error == nil)
+        #expect(layer.sampleBufferRenderer.error == nil)
     }
 }
 
