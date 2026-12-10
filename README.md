@@ -16,10 +16,11 @@ built on [spfk-mkvparser](https://github.com/ryanfrancesconi/spfk-mkvparser); no
 
 Swift 6 language mode with strict concurrency checking. `MatroskaFile` and `MatroskaTrack` are
 `Sendable` values. `MatroskaFrameReader` and `MatroskaVideoDecoder` are not `Sendable`: each holds a
-position in the file, so open one per walk. `MatroskaSampleBufferReader` serializes its reads and
-seeks behind a lock, so a feed thread can drive it. Decoding is synchronous, so the Matroska
-fallback of `framesForAnyContainer` runs on the calling task; a cancelled task stops at the next
-decoded frame and returns the frames it has.
+position in the file, so open one per walk. `MatroskaSampleBufferReader` is `Sendable`, so a feed
+task can drive it: a read holds its lock for the whole batch, and a seek from another task waits
+for that batch to finish. Decoding is synchronous, so the Matroska fallback of
+`framesForAnyContainer` runs on the calling task; a cancelled task stops at the next decoded frame
+and returns the frames it has.
 
 ## About
 

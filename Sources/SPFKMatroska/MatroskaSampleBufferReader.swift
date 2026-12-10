@@ -3,6 +3,7 @@
 import CoreMedia
 import Foundation
 import SPFKBase
+import Synchronization
 
 /// Sample buffers in transit from the thread that read them to the one that will enqueue them.
 ///
@@ -26,7 +27,7 @@ public struct MatroskaSampleBatch {
 /// Both tracks come out of one walk, because the muxer already interleaved them - a second reader
 /// would mean a second file handle and two positions to keep in step. Clusters are parsed as the
 /// walk reaches them.
-public final class MatroskaSampleBufferReader: @unchecked Sendable {
+public final class MatroskaSampleBufferReader: Sendable {
     public let url: URL
 
     public let videoTrack: MatroskaTrack
@@ -41,10 +42,20 @@ public final class MatroskaSampleBufferReader: @unchecked Sendable {
     /// muxer's order is not a preference, so a caller offers the choice.
     public let availableAudioTracks: [MatroskaTrack]
 
-    private let reader: MatroskaFrameReader
+    /// The segment's duration, when it states one.
+    public let duration: TimeInterval?
 
-    /// Driven from a feed task rather than the actor that built it, so access is serialized here.
-    private let lock = NSLock()
+    /// The walk's position and audio run. A read holds the lock for the whole batch: a feed task
+    /// drives it, and a seek from the actor that built the reader must wait for that batch.
+    private let state: Mutex<State>
+
+    private struct State {
+        let reader: MatroskaFrameReader
+
+        /// Where the current run of audio started, and how many frames into it we are.
+        var audioAnchor: CMTime?
+        var audioFrameOffset: Int64 = 0
+    }
 
     /// Opens `url` and prepares its first video track, and its first audio track if it has one.
     ///
@@ -55,7 +66,8 @@ public final class MatroskaSampleBufferReader: @unchecked Sendable {
     public init(url: URL, audioTrackNumber: Int64? = nil) throws {
         self.url = url
 
-        reader = try MatroskaFrameReader(url: url)
+        let reader = try MatroskaFrameReader(url: url)
+        duration = reader.file.duration
 
         guard let videoTrack = reader.file.videoTrack else {
             throw MatroskaVideoDecoderError.noVideoTrack(url)
@@ -94,6 +106,8 @@ public final class MatroskaSampleBufferReader: @unchecked Sendable {
             audioFormatDescription = nil
             audioSampleRate = nil
         }
+
+        state = Mutex(State(reader: reader))
     }
 
     /// Up to `count` frames from the file, split by track.
@@ -103,15 +117,16 @@ public final class MatroskaSampleBufferReader: @unchecked Sendable {
     ///
     /// - Throws: ``MatroskaError``, ``MatroskaSampleBufferError``.
     public func next(upTo count: Int) throws -> sending MatroskaSampleBatch {
-        lock.lock()
-        defer { lock.unlock() }
+        try state.withLock { state in try nextBatch(upTo: count, state: &state) }
+    }
 
+    private func nextBatch(upTo count: Int, state: inout State) throws -> sending MatroskaSampleBatch {
         var video: [CMSampleBuffer] = []
         var audio: [CMSampleBuffer] = []
         var read = 0
 
         while read < count {
-            guard let frame = try reader.nextFrame() else {
+            guard let frame = try state.reader.nextFrame() else {
                 return MatroskaSampleBatch(video: video, audio: audio, isEndOfFile: true)
             }
 
@@ -126,7 +141,7 @@ public final class MatroskaSampleBufferReader: @unchecked Sendable {
                       frame.trackNumber == audioTrack.number {
                 audio.append(try frame.makeSampleBuffer(
                     formatDescription: audioFormatDescription,
-                    timing: audioTiming(for: frame)
+                    timing: audioTiming(for: frame, state: &state)
                 ))
             }
         }
@@ -142,10 +157,6 @@ public final class MatroskaSampleBufferReader: @unchecked Sendable {
     /// How long each packet is comes from ``MatroskaTrack/audioFrameCount(forPacket:)`` rather than
     /// being fixed here: Opus states its length per packet and can vary it within one stream.
     private let audioSampleRate: Int32?
-
-    /// Where the current run of audio started, and how many frames into it we are.
-    private var audioAnchor: CMTime?
-    private var audioFrameOffset: Int64 = 0
 
     /// Timing for an audio packet, counted from the start of the run rather than read from the
     /// container.
@@ -163,7 +174,7 @@ public final class MatroskaSampleBufferReader: @unchecked Sendable {
     /// no block duration, so a buffer built from its timing carries an invalid one, and
     /// `AVSampleBufferAudioRenderer` rejects every such buffer with
     /// `kCMSampleBufferError_SampleTimingInfoInvalid` (-12740) while the picture plays on.
-    private func audioTiming(for frame: MatroskaFrame) -> CMSampleTimingInfo? {
+    private func audioTiming(for frame: MatroskaFrame, state: inout State) -> CMSampleTimingInfo? {
         guard let sampleRate = audioSampleRate,
               let audioTrack,
               let framesInPacket = audioTrack.audioFrameCount(forPacket: frame.data)
@@ -176,24 +187,24 @@ public final class MatroskaSampleBufferReader: @unchecked Sendable {
 
         let anchor: CMTime
 
-        if let existing = audioAnchor {
-            let expected = existing + CMTime(value: audioFrameOffset, timescale: grid.sampleRate)
+        if let existing = state.audioAnchor {
+            let expected = existing + CMTime(value: state.audioFrameOffset, timescale: grid.sampleRate)
 
             if abs((containerTime - expected).seconds) > 0.5 {
-                audioAnchor = containerTime
-                audioFrameOffset = 0
+                state.audioAnchor = containerTime
+                state.audioFrameOffset = 0
                 anchor = containerTime
             } else {
                 anchor = existing
             }
         } else {
-            audioAnchor = containerTime
-            audioFrameOffset = 0
+            state.audioAnchor = containerTime
+            state.audioFrameOffset = 0
             anchor = containerTime
         }
 
-        let presentationTime = anchor + CMTime(value: audioFrameOffset, timescale: grid.sampleRate)
-        audioFrameOffset += grid.framesPerPacket
+        let presentationTime = anchor + CMTime(value: state.audioFrameOffset, timescale: grid.sampleRate)
+        state.audioFrameOffset += grid.framesPerPacket
 
         return CMSampleTimingInfo(
             duration: CMTime(value: grid.framesPerPacket, timescale: grid.sampleRate),
@@ -209,19 +220,20 @@ public final class MatroskaSampleBufferReader: @unchecked Sendable {
     ///
     /// - Throws: ``MatroskaError/noSeekIndex(_:)`` when the file carries no usable index.
     public func seek(to timestamp: TimeInterval) throws {
-        lock.lock()
-        defer { lock.unlock() }
+        try state.withLock { state in
+            try state.reader.seek(to: timestamp, trackNumber: videoTrack.number)
 
-        try reader.seek(to: timestamp, trackNumber: videoTrack.number)
-
-        // The run restarts wherever the seek landed, so the frame count cannot carry across it.
-        audioAnchor = nil
-        audioFrameOffset = 0
+            // The run restarts wherever the seek landed, so the frame count cannot carry across it.
+            state.audioAnchor = nil
+            state.audioFrameOffset = 0
+        }
     }
 
-    /// The segment's duration, when it states one.
-    public var duration: TimeInterval? {
-        reader.file.duration
+    /// Runs `body` holding the lock ``next(upTo:)`` and ``seek(to:)`` take, so a test can keep a
+    /// read in flight.
+    @_spi(Testing)
+    public func holdingReads(_ body: () -> Void) {
+        state.withLock { _ in body() }
     }
 
     /// Whether this package can open `url` for playback.
