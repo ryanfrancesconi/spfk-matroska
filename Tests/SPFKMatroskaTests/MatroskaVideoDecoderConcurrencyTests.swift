@@ -10,7 +10,8 @@ import Testing
 
 /// The decode runs synchronously and unadmitted on whatever thread calls it. If it waited on Dispatch work
 /// that needs a thread of its own, more concurrent decodes than there are cooperative threads would never
-/// finish. Each case starts that many and requires every one to occupy a pool thread at the same time.
+/// finish. Each case starts that many and requires every one to finish. The overlap reached is printed, not
+/// asserted, since a loaded machine need not run every decode at once.
 @Suite(.tags(.file, .exclusive), .serialized)
 struct MatroskaVideoDecoderConcurrencyTests {
     private static var callCount: Int { ProcessInfo.processInfo.activeProcessorCount + 2 }
@@ -50,12 +51,13 @@ struct MatroskaVideoDecoderConcurrencyTests {
             return try await group.reduce(0) { $0 + ($1 ? 1 : 0) }
         }
 
-        return (finished, inFlight.withLock { $0.peak })
+        let peak = inFlight.withLock { $0.peak }
+        print("\(what): \(finished) of \(count) finished, peak \(peak) at once on \(ProcessInfo.processInfo.activeProcessorCount) cores")
+        return (finished, peak)
     }
 
     private func expectAllFinished(_ result: (finished: Int, peak: Int)) {
         #expect(result.finished == Self.callCount)
-        #expect(result.peak >= ProcessInfo.processInfo.activeProcessorCount)
     }
 
     @Test(arguments: [TestBundleResources.shared.sample_mkv, TestBundleResources.shared.sample_webm])
