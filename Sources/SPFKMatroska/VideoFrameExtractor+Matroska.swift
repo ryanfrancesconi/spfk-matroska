@@ -20,6 +20,8 @@ public extension MatroskaVideoDecoder {
     /// A file with no index still fills the strip, by decoding on to each target: seeking is what
     /// is unavailable, not reading. This is what makes the ascending order a requirement.
     ///
+    /// A cancelled task stops at the next decoded frame and returns the pictures it has.
+    ///
     /// - Parameter maximumSize: longest-edge bound, preserving aspect. `nil` leaves frames at their
     ///   native size, which for a 4K film is not what a filmstrip wants.
     /// - Parameter onImage: called with each picture as it is decoded, in ascending order, on
@@ -40,6 +42,8 @@ public extension MatroskaVideoDecoder {
         var hasLoggedFailure = false
 
         for timestamp in timestamps.sorted() {
+            guard !Task.isCancelled else { break }
+
             do {
                 if canSeek {
                     do {
@@ -73,9 +77,10 @@ public extension MatroskaVideoDecoder {
     /// The first decoded picture whose presentation time reaches `timestamp`.
     ///
     /// After a successful seek that is the next picture; without one it decodes forward until the
-    /// target is reached, which is why callers must ask in ascending order.
+    /// target is reached, which is why callers must ask in ascending order. `nil` at the end of the
+    /// stream, or once the task is cancelled.
     private func frame(atOrAfter timestamp: TimeInterval) throws -> MatroskaVideoFrame? {
-        while let frame = try nextImage() {
+        while !Task.isCancelled, let frame = try nextImage() {
             if frame.timestamp >= timestamp {
                 return frame
             }
@@ -93,7 +98,7 @@ public extension VideoFrameExtractor {
     /// format changes path, and a caller does not ask which one answered.
     ///
     /// - Returns: images keyed by requested timestamp. Empty when nothing can read the file, which
-    ///   callers already treat as "draw the strip blank".
+    ///   callers already treat as "draw the strip blank". Short when the task is cancelled.
     /// - Parameter onImage: called with each picture as it is decoded. **Only the demuxer path
     ///   reports incrementally**, so a caller must still draw the returned dictionary.
     static func framesForAnyContainer(
