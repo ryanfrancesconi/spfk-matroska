@@ -9,6 +9,9 @@ NS_ASSUME_NONNULL_BEGIN
 /// A Matroska file's `Segment` header: everything readable without walking clusters.
 @interface MKVSegmentDescription : NSObject
 
+- (instancetype)init NS_UNAVAILABLE;
++ (instancetype)new NS_UNAVAILABLE;
+
 /// The EBML `DocType` -- `matroska` or `webm`. WebM is a Matroska profile, so both parse
 /// identically; this only says which one the muxer declared.
 @property(nonatomic, readonly, copy) NSString *docType;

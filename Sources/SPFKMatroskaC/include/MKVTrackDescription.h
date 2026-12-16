@@ -21,6 +21,9 @@ typedef NS_ENUM(NSInteger, MKVTrackType) {
 /// what callers should be using.
 @interface MKVTrackDescription : NSObject
 
+- (instancetype)init NS_UNAVAILABLE;
++ (instancetype)new NS_UNAVAILABLE;
+
 @property(nonatomic, readonly) long long number;
 
 /// `TrackUID` -- the identity a file keeps across a remux, where ``number`` is positional and does

@@ -7,6 +7,9 @@ NS_ASSUME_NONNULL_BEGIN
 /// One compressed frame, still encoded - this package demuxes and never decodes.
 @interface MKVFrame : NSObject
 
+- (instancetype)init NS_UNAVAILABLE;
++ (instancetype)new NS_UNAVAILABLE;
+
 /// The `TrackNumber` this frame belongs to, matching `MKVTrackDescription.number`.
 @property (nonatomic, readonly) long long trackNumber;
 

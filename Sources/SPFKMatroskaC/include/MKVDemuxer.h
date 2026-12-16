@@ -27,6 +27,9 @@ typedef NS_ERROR_ENUM(MKVErrorDomain, MKVError){
 /// frames. Decoding is VideoToolbox's job and shipping a decoder is a standing non-goal.
 @interface MKVDemuxer : NSObject
 
+- (instancetype)init NS_UNAVAILABLE;
++ (instancetype)new NS_UNAVAILABLE;
+
 /// Parses the EBML and segment headers, stopping at the first cluster. Cheap: it reads the front
 /// of the file, not the frame data.
 + (nullable MKVSegmentDescription *)readSegmentDescriptionAtURL:(NSURL *)url error:(NSError **)error;

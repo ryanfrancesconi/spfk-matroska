@@ -18,6 +18,9 @@ NS_ASSUME_NONNULL_BEGIN
 /// and no buffering of one track while scanning for the other.
 @interface MKVFrameReader : NSObject
 
+- (instancetype)init NS_UNAVAILABLE;
++ (instancetype)new NS_UNAVAILABLE;
+
 /// Opens the file and parses its headers. Fails for the same reasons `MKVDemuxer` does.
 - (nullable instancetype)initWithURL:(NSURL *)url error:(NSError **)error;
 
