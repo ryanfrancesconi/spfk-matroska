@@ -75,15 +75,15 @@ public final class MatroskaFrameReader {
     ///   the end. A clean end is `nil` and not an error, and so is the cut in a file
     ///   ``isTruncated`` describes.
     public func nextFrame() throws -> MatroskaFrame? {
-        guard let frame = reader.nextFrame() else {
-            if let failure = reader.failure {
-                throw MatroskaError.from(failure, url: url)
-            }
+        let frame: MKVFrame?
 
-            return nil
+        do {
+            frame = try reader.nextFrame()
+        } catch {
+            throw MatroskaError.from(error, url: url)
         }
 
-        return MatroskaFrame(frame)
+        return frame.map(MatroskaFrame.init)
     }
 }
 

@@ -5,10 +5,6 @@
 #import <mkvparser/mkvreader.h>
 #import <common/webmids.h>
 
-@interface MKVFrameReader ()
-@property (nonatomic, readwrite, nullable) NSError *failure;
-@end
-
 /// Whether the segment's declared size runs past the end of the file. libwebm demotes such a
 /// segment to unknown size, so its `m_size` cannot answer this.
 static BOOL segmentIsTruncated(mkvparser::Segment *segment, mkvparser::IMkvReader *reader) {
@@ -45,7 +41,9 @@ static BOOL segmentIsTruncated(mkvparser::Segment *segment, mkvparser::IMkvReade
     const mkvparser::BlockEntry *_blockEntry;
     int _frameIndex;
 
+    // A clean end sets `_finished`; a failure sets `_failure`, which every later call reports again.
     BOOL _finished;
+    NSError *_failure;
     NSURL *_url;
 
     // After a seek through another track's cue point, the track whose frames are dropped until its
@@ -141,7 +139,7 @@ static BOOL segmentIsTruncated(mkvparser::Segment *segment, mkvparser::IMkvReade
 }
 
 /// The cluster after `current`, or the first when `current` is null, loading from the file only as
-/// far as needed. Returns null at a clean end (``_finished``) or on failure (``failure``).
+/// far as needed. Returns null at a clean end (``_finished``) or on failure (``_failure``).
 - (const mkvparser::Cluster *)clusterAfter:(const mkvparser::Cluster *)current {
     // The partial cluster is only preloaded, and libwebm cannot step past a preloaded cluster in a
     // segment of unknown size.
@@ -170,7 +168,7 @@ static BOOL segmentIsTruncated(mkvparser::Segment *segment, mkvparser::IMkvReade
         long length = 0;
 
         if (_segment->LoadCluster(position, length) < 0) {
-            self.failure = MKV::makeError(MKVErrorMalformedSegment, _url, @"Failed to load a cluster.");
+            _failure = MKV::makeError(MKVErrorMalformedSegment, _url, @"Failed to load a cluster.");
             return nullptr;
         }
 
@@ -444,13 +442,25 @@ static BOOL segmentIsTruncated(mkvparser::Segment *segment, mkvparser::IMkvReade
     _frameIndex = 0;
     _finished = NO;
     _awaitingKeyframeTrack = usedForeignTrack ? trackNumber : 0;
-    self.failure = nil;
+    _failure = nil;
 
     return YES;
 }
 
-- (nullable MKVFrame *)nextFrame {
-    if (_segment == nullptr || _finished || self.failure != nil) {
+- (nullable MKVFrame *)nextFrameWithError:(NSError **)error {
+    MKVFrame *frame = [self advance];
+
+    if (frame == nil && _failure != nil && error != nullptr) {
+        *error = _failure;
+    }
+
+    return frame;
+}
+
+/// The walk behind ``nextFrameWithError:``: the next frame, or null with ``_finished`` or
+/// ``_failure`` set.
+- (nullable MKVFrame *)advance {
+    if (_segment == nullptr || _finished || _failure != nil) {
         return nil;
     }
 
@@ -528,7 +538,7 @@ static BOOL segmentIsTruncated(mkvparser::Segment *segment, mkvparser::IMkvReade
         NSMutableData *data = [NSMutableData dataWithLength:prefixLength + (NSUInteger)frame.len];
 
         if (data == nil) {
-            self.failure = MKV::makeError(MKVErrorMalformedSegment, _url, @"Frame length is not readable.");
+            _failure = MKV::makeError(MKVErrorMalformedSegment, _url, @"Frame length is not readable.");
             return nil;
         }
 
@@ -537,7 +547,7 @@ static BOOL segmentIsTruncated(mkvparser::Segment *segment, mkvparser::IMkvReade
         }
 
         if (frame.Read(_reader, (unsigned char *)data.mutableBytes + prefixLength) < 0) {
-            self.failure = MKV::makeError(MKVErrorMalformedSegment, _url, @"Failed to read frame data.");
+            _failure = MKV::makeError(MKVErrorMalformedSegment, _url, @"Failed to read frame data.");
             return nil;
         }
 
@@ -554,7 +564,7 @@ static BOOL segmentIsTruncated(mkvparser::Segment *segment, mkvparser::IMkvReade
         // libwebm reports -1 both for a time before the segment starts and for one that overflows
         // nanoseconds; only the second is malformed.
         if (timestamp < 0 && block->GetTimeCode(_cluster) >= 0) {
-            self.failure = MKV::makeError(MKVErrorMalformedSegment, _url, @"Block time overflows.");
+            _failure = MKV::makeError(MKVErrorMalformedSegment, _url, @"Block time overflows.");
             return nil;
         }
 
@@ -563,7 +573,7 @@ static BOOL segmentIsTruncated(mkvparser::Segment *segment, mkvparser::IMkvReade
 
             if (__builtin_mul_overflow((long long)laceIndex, defaultDuration, &offset) ||
                 __builtin_add_overflow(timestamp, offset, &timestamp)) {
-                self.failure = MKV::makeError(MKVErrorMalformedSegment, _url, @"Block time overflows.");
+                _failure = MKV::makeError(MKVErrorMalformedSegment, _url, @"Block time overflows.");
                 return nil;
             }
         }
@@ -584,7 +594,7 @@ static BOOL segmentIsTruncated(mkvparser::Segment *segment, mkvparser::IMkvReade
         return;
     }
 
-    self.failure = MKV::makeError(MKVErrorMalformedSegment, _url, reason);
+    _failure = MKV::makeError(MKVErrorMalformedSegment, _url, reason);
 }
 
 @end
