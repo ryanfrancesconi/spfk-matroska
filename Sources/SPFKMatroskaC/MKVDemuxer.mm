@@ -2,8 +2,6 @@
 
 #import "MKVDemuxer.h"
 #import "MKVDescription+Internal.h"
-#import <mkvparser/mkvreader.h>
-#import <memory>
 
 NSErrorDomain const MKVErrorDomain = @"com.spongefork.matroska";
 
@@ -56,26 +54,24 @@ MKVSegmentDescription *_Nullable MKV::makeSegmentDescription(mkvparser::Segment 
     return [[MKVSegmentDescription alloc] initWithDocType:docType info:info tracks:descriptions];
 }
 
-@implementation MKVDemuxer
+std::optional<MKV::OpenedSegment> MKV::openSegment(NSURL *url, NSError **error) {
+    auto reader = std::make_unique<mkvparser::MkvReader>();
 
-+ (nullable MKVSegmentDescription *)readSegmentDescriptionAtURL:(NSURL *)url error:(NSError **)error {
-    mkvparser::MkvReader reader;
-
-    if (reader.Open(url.fileSystemRepresentation) != 0) {
+    if (reader->Open(url.fileSystemRepresentation) != 0) {
         if (error != nullptr) {
             *error = MKV::makeError(MKVErrorUnreadableFile, url, @"Could not open the file.");
         }
-        return nil;
+        return std::nullopt;
     }
 
     mkvparser::EBMLHeader header;
     long long position = 0;
 
-    if (header.Parse(&reader, position) < 0) {
+    if (header.Parse(reader.get(), position) < 0) {
         if (error != nullptr) {
             *error = MKV::makeError(MKVErrorNotMatroska, url, @"Not a Matroska or WebM file.");
         }
-        return nil;
+        return std::nullopt;
     }
 
     NSString *docType = MKV::stringOrNil(header.m_docType) ?: @"matroska";
@@ -83,24 +79,35 @@ MKVSegmentDescription *_Nullable MKV::makeSegmentDescription(mkvparser::Segment 
     mkvparser::Segment *rawSegment = nullptr;
 
     // Returns nonzero on failure, and only assigns the out parameter on success.
-    if (mkvparser::Segment::CreateInstance(&reader, position, rawSegment) != 0 || rawSegment == nullptr) {
+    if (mkvparser::Segment::CreateInstance(reader.get(), position, rawSegment) != 0 || rawSegment == nullptr) {
         if (error != nullptr) {
             *error = MKV::makeError(MKVErrorMalformedSegment, url, @"No readable segment.");
         }
-        return nil;
+        return std::nullopt;
     }
 
     std::unique_ptr<mkvparser::Segment> segment(rawSegment);
 
-    // Stops at the first cluster, so this reads the front of the file rather than the frame data.
     if (segment->ParseHeaders() < 0) {
         if (error != nullptr) {
             *error = MKV::makeError(MKVErrorMalformedSegment, url, @"Malformed segment headers.");
         }
+        return std::nullopt;
+    }
+
+    return OpenedSegment{std::move(reader), std::move(segment), docType};
+}
+
+@implementation MKVDemuxer
+
++ (nullable MKVSegmentDescription *)readSegmentDescriptionAtURL:(NSURL *)url error:(NSError **)error {
+    std::optional<MKV::OpenedSegment> opened = MKV::openSegment(url, error);
+
+    if (!opened) {
         return nil;
     }
 
-    return MKV::makeSegmentDescription(segment.get(), docType, url, error);
+    return MKV::makeSegmentDescription(opened->segment.get(), opened->docType, url, error);
 }
 
 @end

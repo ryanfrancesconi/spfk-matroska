@@ -2,7 +2,6 @@
 
 #import "MKVFrameReader.h"
 #import "MKVDescription+Internal.h"
-#import <mkvparser/mkvreader.h>
 #import <common/webmids.h>
 
 /// Whether the segment's declared size runs past the end of the file. libwebm demotes such a
@@ -31,9 +30,10 @@ static BOOL segmentIsTruncated(mkvparser::Segment *segment, mkvparser::IMkvReade
 }
 
 @implementation MKVFrameReader {
-    // The reader must outlive the segment, which holds a borrowed pointer to it.
-    mkvparser::MkvReader *_reader;
-    mkvparser::Segment *_segment;
+    // The reader must outlive the segment, which holds a borrowed pointer to it; `dealloc` frees
+    // them in that order.
+    std::unique_ptr<mkvparser::MkvReader> _reader;
+    std::unique_ptr<mkvparser::Segment> _segment;
 
     // Walk position: the cluster being read, the entry within it, and the frame within that entry's
     // block. A block can carry several frames through lacing, which is why the index is needed.
@@ -65,46 +65,17 @@ static BOOL segmentIsTruncated(mkvparser::Segment *segment, mkvparser::IMkvReade
     }
 
     _url = url;
-    _reader = new mkvparser::MkvReader();
 
-    if (_reader->Open(url.fileSystemRepresentation) != 0) {
-        if (error != nullptr) {
-            *error = MKV::makeError(MKVErrorUnreadableFile, url, @"Could not open the file.");
-        }
+    std::optional<MKV::OpenedSegment> opened = MKV::openSegment(url, error);
+
+    if (!opened) {
         return nil;
     }
 
-    mkvparser::EBMLHeader header;
-    long long position = 0;
+    _reader = std::move(opened->reader);
+    _segment = std::move(opened->segment);
 
-    if (header.Parse(_reader, position) < 0) {
-        if (error != nullptr) {
-            *error = MKV::makeError(MKVErrorNotMatroska, url, @"Not a Matroska or WebM file.");
-        }
-        return nil;
-    }
-
-    NSString *docType = MKV::stringOrNil(header.m_docType) ?: @"matroska";
-
-    mkvparser::Segment *rawSegment = nullptr;
-
-    if (mkvparser::Segment::CreateInstance(_reader, position, rawSegment) != 0 || rawSegment == nullptr) {
-        if (error != nullptr) {
-            *error = MKV::makeError(MKVErrorMalformedSegment, url, @"No readable segment.");
-        }
-        return nil;
-    }
-
-    _segment = rawSegment;
-
-    if (_segment->ParseHeaders() < 0) {
-        if (error != nullptr) {
-            *error = MKV::makeError(MKVErrorMalformedSegment, url, @"Malformed segment headers.");
-        }
-        return nil;
-    }
-
-    MKVSegmentDescription *description = MKV::makeSegmentDescription(_segment, docType, url, error);
+    MKVSegmentDescription *description = MKV::makeSegmentDescription(_segment.get(), opened->docType, url, error);
 
     if (description == nil) {
         return nil;
@@ -114,7 +85,7 @@ static BOOL segmentIsTruncated(mkvparser::Segment *segment, mkvparser::IMkvReade
 
     long long available = 0;
     _reader->Length(&_fileLength, &available);
-    _isTruncated = segmentIsTruncated(_segment, _reader);
+    _isTruncated = segmentIsTruncated(_segment.get(), _reader.get());
 
     // Cached because a frame's duration comes from its track, and looking it up per frame would
     // walk the track list for every one of them.
@@ -134,8 +105,8 @@ static BOOL segmentIsTruncated(mkvparser::Segment *segment, mkvparser::IMkvReade
 
 - (void)dealloc {
     // Segment first: it borrows the reader.
-    delete _segment;
-    delete _reader;
+    _segment.reset();
+    _reader.reset();
 }
 
 /// The cluster after `current`, or the first when `current` is null, loading from the file only as
@@ -210,7 +181,7 @@ static BOOL segmentIsTruncated(mkvparser::Segment *segment, mkvparser::IMkvReade
         long long id = 0;
         long long size = 0;
 
-        if (mkvparser::ParseElementHeader(_reader, pos, _fileLength, id, size) < 0) {
+        if (mkvparser::ParseElementHeader(_reader.get(), pos, _fileLength, id, size) < 0) {
             return nullptr;
         }
 
@@ -258,7 +229,7 @@ static BOOL segmentIsTruncated(mkvparser::Segment *segment, mkvparser::IMkvReade
     }
 
     if (cuesOffset < 0) {
-        cuesOffset = MKV::cuesOffsetInSeekHead(_segment, seekHead->m_element_start - _segment->m_start, 0);
+        cuesOffset = MKV::cuesOffsetInSeekHead(_segment.get(), seekHead->m_element_start - _segment->m_start, 0);
     }
 
     if (cuesOffset < 0) {
@@ -329,7 +300,7 @@ static BOOL segmentIsTruncated(mkvparser::Segment *segment, mkvparser::IMkvReade
             earliestPosition = position;
         }
 
-        if (point->GetTime(_segment) > timeNanoseconds) {
+        if (point->GetTime(_segment.get()) > timeNanoseconds) {
             break;
         }
 
@@ -373,7 +344,7 @@ static BOOL segmentIsTruncated(mkvparser::Segment *segment, mkvparser::IMkvReade
                 earliestPosition = position;
             }
 
-            if (point->GetTime(_segment) > timeNanoseconds) {
+            if (point->GetTime(_segment.get()) > timeNanoseconds) {
                 break;
             }
 
@@ -546,7 +517,7 @@ static BOOL segmentIsTruncated(mkvparser::Segment *segment, mkvparser::IMkvReade
             memcpy(data.mutableBytes, strippedHeader.bytes, prefixLength);
         }
 
-        if (frame.Read(_reader, (unsigned char *)data.mutableBytes + prefixLength) < 0) {
+        if (frame.Read(_reader.get(), (unsigned char *)data.mutableBytes + prefixLength) < 0) {
             _failure = MKV::makeError(MKVErrorMalformedSegment, _url, @"Failed to read frame data.");
             return nil;
         }
