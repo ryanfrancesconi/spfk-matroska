@@ -71,7 +71,7 @@ struct MatroskaDisplayOrderTests {
         let created = try #require(session)
         defer { VTDecompressionSessionInvalidate(created) }
 
-        let collector = TimestampCollector()
+        let collector = Locked<[TimeInterval]>([])
 
         for buffer in buffers {
             VTDecompressionSessionDecodeFrame(
@@ -88,8 +88,8 @@ struct MatroskaDisplayOrderTests {
         VTDecompressionSessionFinishDelayedFrames(created)
         VTDecompressionSessionWaitForAsynchronousFrames(created)
 
-        #expect(collector.timestamps.count == 60)
-        #expect(collector.timestamps != collector.timestamps.sorted())
+        #expect(collector.value.count == 60)
+        #expect(collector.value != collector.value.sorted())
     }
 }
 
@@ -148,21 +148,3 @@ struct MatroskaDisplayLayerTests {
     }
 }
 
-/// The decode handler runs on VideoToolbox's threads, so collection crosses a boundary the compiler
-/// cannot see is serialized by the wait at the end.
-private final class TimestampCollector: @unchecked Sendable {
-    private let lock = NSLock()
-    private var storage: [TimeInterval] = []
-
-    func append(_ value: TimeInterval) {
-        lock.lock()
-        defer { lock.unlock() }
-        storage.append(value)
-    }
-
-    var timestamps: [TimeInterval] {
-        lock.lock()
-        defer { lock.unlock() }
-        return storage
-    }
-}
