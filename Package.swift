@@ -43,6 +43,7 @@ let package = Package(
                 .targetItem(name: "SPFKMatroska", condition: nil),
                 .product(name: "SPFKVideo", package: "spfk-video"),
                 .product(name: "SPFKTesting", package: "spfk-testing"),
+                .product(name: "SPFKBaseTesting", package: "spfk-base"),
             ]
         ),
     ],
