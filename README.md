@@ -6,8 +6,9 @@ built on [spfk-mkvparser](https://github.com/ryanfrancesconi/spfk-mkvparser); no
 
 ## Features
 
-- `VideoTrackReader.readAnyContainer(from:)`, `AudioTrackReader.readAnyContainer(from:)` and
-  `VideoFrameExtractor.framesForAnyContainer` try AVFoundation first and fall back to the Matroska
+- `VideoTrackReader.readAnyContainer(from:)`, `AudioTrackReader.readAnyContainer(from:)`,
+  `VideoFrameExtractor.framesForAnyContainer` (filmstrips) and
+  `VideoFrameExtractor.exactFramesForAnyContainer` (full-size stills) try AVFoundation first and fall back to the Matroska
   demuxer, returning the same [spfk-video](https://github.com/ryanfrancesconi/spfk-video) types
 - `MatroskaTrack.makeAudioStreamBasicDescription()` derives an audio track's stream description
   from the track itself

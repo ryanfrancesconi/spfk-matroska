@@ -117,7 +117,119 @@ public extension MatroskaVideoDecoder {
     }
 }
 
+// MARK: - Exact frames
+
+extension MatroskaVideoDecoder {
+    /// The most pictures a stream may store ahead of one shown before them: the largest reorder depth
+    /// H.264 and HEVC allow.
+    private static let maximumReorderDepth = 16
+
+    /// The pictures shown at `times`, at native size, in the order of `times`.
+    ///
+    /// Frames are stored in decode order, so the first one decoded past a time says nothing about
+    /// which is on screen. The headers are read first to find that frame, and only it is converted.
+    ///
+    /// A time at or past the file's duration, or whose frame does not decode, is absent, as is every
+    /// time not reached before the task is cancelled. Only failing to open the file throws.
+    static func exactFrames(url: URL, at times: [TimeInterval]) throws -> [ExtractedVideoFrame] {
+        guard times.isEmpty == false else { return [] }
+
+        let decoder = try MatroskaVideoDecoder(url: url)
+        let shown = try shownTimestamps(url: url, trackNumber: decoder.track.number, at: times)
+
+        var wanted = Set(shown.values)
+        var pictures: [TimeInterval: CGImage] = [:]
+
+        walk(wanted, in: url, seek: decoder.seek(to:)) { target in
+            var laterCount = 0
+
+            // Keeps any wanted picture it passes: without an index there is no going back for one
+            // stored ahead of the target.
+            while wanted.contains(target), laterCount <= maximumReorderDepth, !Task.isCancelled,
+                  let frame = try decoder.nextImage() {
+                if wanted.remove(frame.timestamp) != nil {
+                    pictures[frame.timestamp] = frame.cgImage
+                } else if frame.timestamp > target {
+                    laterCount += 1
+                }
+            }
+
+            return true
+        }
+
+        return times.compactMap { time in
+            guard let timestamp = shown[time], let image = pictures[timestamp] else { return nil }
+            return ExtractedVideoFrame(requestedTime: time, actualTime: timestamp, image: image)
+        }
+    }
+
+    /// The timestamp of the frame on screen at each of `times`, keyed by time, from the container
+    /// alone: the last frame at or before it, or the first frame for a time ahead of them all.
+    static func shownTimestamps(
+        url: URL,
+        trackNumber: Int,
+        at times: [TimeInterval]
+    ) throws -> [TimeInterval: TimeInterval] {
+        let reader = try MatroskaFrameReader(url: url)
+        let duration = reader.file.duration ?? .greatestFiniteMagnitude
+
+        var shown: [TimeInterval: TimeInterval] = [:]
+        var known: [TimeInterval] = []
+
+        func seek(to time: TimeInterval) throws {
+            try reader.seek(to: time, trackNumber: trackNumber)
+            known.removeAll()
+        }
+
+        walk(times.filter { $0 < duration }, in: url, seek: seek(to:)) { time in
+            // A player's time is rounded to its own timescale, which can fall just short of the frame.
+            let limit = time + 1e-6
+
+            // Past this many later frames, none still to come can be shown before `time`.
+            while known.count(where: { $0 > limit }) <= maximumReorderDepth, !Task.isCancelled,
+                  let frame = try reader.nextFrame() {
+                if frame.trackNumber == trackNumber, frame.data.isEmpty == false {
+                    known.append(frame.timestamp)
+                }
+            }
+
+            guard let timestamp = known.filter({ $0 <= limit }).max() ?? known.min() else { return true }
+
+            shown[time] = timestamp
+            known.removeAll { $0 < timestamp }
+            return true
+        }
+
+        return shown
+    }
+}
+
 public extension VideoFrameExtractor {
+    /// ``SPFKVideo/VideoFrameExtractor/exactFrames(from:at:)`` with containers AVFoundation cannot
+    /// open read by the demuxer.
+    ///
+    /// - Throws: AVFoundation's error when neither reads the file, unlike
+    ///   ``framesForAnyContainer(from:at:maximumSize:onImage:)``, and `CancellationError` when the
+    ///   task is cancelled.
+    static func exactFramesForAnyContainer(
+        from url: URL,
+        at times: [TimeInterval]
+    ) async throws -> [ExtractedVideoFrame] {
+        do {
+            return try await exactFrames(from: url, at: times)
+        } catch {
+            try Task.checkCancellation()
+
+            do {
+                let frames = try MatroskaVideoDecoder.exactFrames(url: url, at: times)
+                try Task.checkCancellation()
+                return frames
+            } catch MatroskaError.notMatroska {
+                throw error
+            }
+        }
+    }
+
     /// Stills from any container, including the ones AVFoundation will not open.
     ///
     /// The frame-extraction counterpart to `VideoTrackReader.readAnyContainer(from:)`, and it forks
