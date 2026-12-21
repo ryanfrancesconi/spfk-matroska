@@ -42,13 +42,21 @@ public final class MatroskaVideoDecoder {
     public let formatDescription: CMVideoFormatDescription
 
     private let reader: MatroskaFrameReader
-    private let session: VTDecompressionSession
+    private var session: VTDecompressionSession
+
+    /// Set by a failed decode, which can leave the session holding pictures from before a seek. The
+    /// next seek replaces it.
+    private var needsNewSession = false
 
     /// Passed to every decode. `_DoNotOutputFrame` stands in for a stream that decodes to nothing.
     var decodeFlags: VTDecodeFrameFlags = []
 
     /// Consecutive decodes without a picture after which the stream is taken to produce none.
     private static let maximumConsecutiveHiddenFrames = 300
+
+    /// The timestamp of the keyframe the last seek landed on, `nil` until it is read.
+    private var resumedAt: TimeInterval?
+    private var isResuming = false
 
     private var hasDecodedFrame = false
     private var hasProducedPicture = false
@@ -69,6 +77,13 @@ public final class MatroskaVideoDecoder {
         self.track = track
         formatDescription = try track.makeFormatDescription()
 
+        session = try Self.makeSession(track: track, formatDescription: formatDescription)
+    }
+
+    private static func makeSession(
+        track: MatroskaTrack,
+        formatDescription: CMVideoFormatDescription
+    ) throws -> VTDecompressionSession {
         var session: VTDecompressionSession?
 
         let status = VTDecompressionSessionCreate(
@@ -84,7 +99,7 @@ public final class MatroskaVideoDecoder {
             throw MatroskaVideoDecoderError.decoderUnavailable(track.codecID, status: status)
         }
 
-        self.session = session
+        return session
     }
 
     deinit {
@@ -124,6 +139,7 @@ public final class MatroskaVideoDecoder {
             }
 
             guard status == noErr, result.status == noErr else {
+                needsNewSession = true
                 throw MatroskaVideoDecoderError.decodeFailed(url, status: result.status == noErr ? status : result.status)
             }
 
@@ -212,6 +228,16 @@ public final class MatroskaVideoDecoder {
     /// - Throws: ``MatroskaError/noSeekIndex(_:)`` when the file carries no index.
     public func seek(to timestamp: TimeInterval) throws {
         try reader.seek(to: timestamp, trackNumber: track.number)
+        isResuming = true
+        resumedAt = nil
+
+        if needsNewSession {
+            let replacement = try Self.makeSession(track: track, formatDescription: formatDescription)
+            VTDecompressionSessionInvalidate(session)
+            session = replacement
+            needsNewSession = false
+            return
+        }
 
         // Flush output still pending from the previous position.
         VTDecompressionSessionFinishDelayedFrames(session)
@@ -238,12 +264,21 @@ public final class MatroskaVideoDecoder {
         return try decoder.nextImage()?.cgImage
     }
 
-    /// Skips the interleaved audio and subtitle frames the demuxer hands back alongside video.
+    /// Skips the interleaved audio and subtitle frames the demuxer hands back alongside video, and
+    /// after a seek the pictures shown before the keyframe it landed on: in an open GOP they
+    /// reference frames the seek jumped over, and decoding one fails.
     private func nextVideoFrame() throws -> MatroskaFrame? {
         while let frame = try reader.nextFrame() {
-            if frame.trackNumber == track.number, frame.data.isEmpty == false {
-                return frame
+            guard frame.trackNumber == track.number, frame.data.isEmpty == false else { continue }
+
+            if isResuming {
+                isResuming = false
+                resumedAt = frame.timestamp
             }
+
+            if let resumedAt, frame.timestamp < resumedAt { continue }
+
+            return frame
         }
 
         return nil

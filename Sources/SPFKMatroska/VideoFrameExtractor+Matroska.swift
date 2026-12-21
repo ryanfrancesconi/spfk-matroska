@@ -38,31 +38,60 @@ public extension MatroskaVideoDecoder {
         let decoder = try MatroskaVideoDecoder(url: url)
 
         var images: [TimeInterval: CGImage] = [:]
+
+        walk(timestamps, in: url, seek: decoder.seek(to:)) { timestamp in
+            guard let frame = try decoder.frame(atOrAfter: timestamp) else { return false }
+            guard let image = frame.cgImage else { return true }
+
+            let scaled = maximumSize.flatMap { image.scaledPreservingAspect(to: $0) } ?? image
+
+            images[timestamp] = scaled
+            onImage?(timestamp, scaled)
+            return true
+        }
+
+        return images
+    }
+
+    /// Seeks to each of `timestamps` in ascending order and calls `body` there, until it returns
+    /// `false` or the task is cancelled. A timestamp whose seek or `body` throws is passed over, and
+    /// the first failure logged.
+    ///
+    /// Without a seek index `body` runs where the last one left off, so it must read forward to its
+    /// timestamp.
+    private static func walk(
+        _ timestamps: some Sequence<TimeInterval>,
+        in url: URL,
+        seek: (TimeInterval) throws -> Void,
+        _ body: (TimeInterval) throws -> Bool
+    ) {
         var canSeek = true
         var hasLoggedFailure = false
 
+        func visit(_ timestamp: TimeInterval) throws -> Bool {
+            if canSeek {
+                do {
+                    try seek(timestamp)
+                } catch MatroskaError.noSeekIndex {
+                    // Asked once: every later seek fails the same way.
+                    canSeek = false
+                }
+            }
+
+            return try body(timestamp)
+        }
+
         for timestamp in timestamps.sorted() {
-            guard !Task.isCancelled else { break }
+            guard !Task.isCancelled else { return }
 
             do {
-                if canSeek {
-                    do {
-                        try decoder.seek(to: timestamp)
-                    } catch MatroskaError.noSeekIndex {
-                        // Asked once. Every later seek fails the same way and the walk below reaches
-                        // an ascending target without one.
-                        canSeek = false
-                    }
+                do {
+                    guard try visit(timestamp) else { return }
+                } catch let MatroskaVideoDecoderError.decodeFailed(_, status) where canSeek && status != noErr {
+                    // Seeking again starts a new session, which decodes what one carrying pictures
+                    // from elsewhere in the file refused.
+                    guard try visit(timestamp) else { return }
                 }
-
-                guard let frame = try decoder.frame(atOrAfter: timestamp) else { break }
-                guard let image = frame.cgImage else { continue }
-
-                let scaled = maximumSize.flatMap { image.scaledPreservingAspect(to: $0) } ?? image
-
-                images[timestamp] = scaled
-                onImage?(timestamp, scaled)
-
             } catch {
                 if !hasLoggedFailure {
                     hasLoggedFailure = true
@@ -70,8 +99,6 @@ public extension MatroskaVideoDecoder {
                 }
             }
         }
-
-        return images
     }
 
     /// The first decoded picture whose presentation time reaches `timestamp`.

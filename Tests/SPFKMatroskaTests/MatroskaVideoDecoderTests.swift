@@ -311,6 +311,17 @@ struct MatroskaFilmstripTests {
         #expect(delivered == [0.5])
     }
 
+    /// The pictures after an open GOP's keyframe that reference the group before it fail to decode
+    /// after a seek, and must not cost the ones that follow them.
+    @Test(arguments: [TestBundleResources.shared.sample_opengop_mkv, TestBundleResources.shared.sample_opengop_h264_mkv])
+    func fillsTheStripOfAnOpenGOPFile(url: URL) throws {
+        let duration = try #require(MatroskaFile(url: url).duration)
+        let timestamps = (0 ..< 20).map { (Double($0) + 0.5) / 20 * duration }
+        let images = try MatroskaVideoDecoder.cgImages(url: url, at: timestamps)
+
+        #expect(images.keys.sorted() == timestamps)
+    }
+
     /// Different points in the file must give different pictures - the failure this guards is a
     /// strip of one frame repeated, which a count check alone would pass.
     @Test func framesAtDifferentTimesDiffer() throws {
