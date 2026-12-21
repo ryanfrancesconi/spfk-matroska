@@ -298,6 +298,9 @@ public enum MatroskaVideoDecoderError: Error, Equatable, Sendable {
     case noVideoTrack(URL)
     case decoderUnavailable(String, status: OSStatus)
     case decodeFailed(URL, status: OSStatus)
+
+    /// An HDR picture decoded but could not be converted to SDR.
+    case colorConversionFailed(status: OSStatus)
 }
 
 extension MatroskaVideoDecoderError: LocalizedError {
@@ -313,6 +316,9 @@ extension MatroskaVideoDecoderError: LocalizedError {
 
         case let .decodeFailed(url, status):
             "Failed to decode video in \(url.lastPathComponent) (\(status))"
+
+        case let .colorConversionFailed(status):
+            "Failed to convert an HDR video frame to SDR (\(status))"
         }
     }
 }

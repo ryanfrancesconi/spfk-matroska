@@ -124,7 +124,7 @@ extension MatroskaVideoDecoder {
     /// H.264 and HEVC allow.
     private static let maximumReorderDepth = 16
 
-    /// The pictures shown at `times`, at native size, in the order of `times`.
+    /// The pictures shown at `times`, at native size and in SDR, in the order of `times`.
     ///
     /// Frames are stored in decode order, so the first one decoded past a time says nothing about
     /// which is on screen. The headers are read first to find that frame, and only it is converted.
@@ -136,6 +136,7 @@ extension MatroskaVideoDecoder {
 
         let decoder = try MatroskaVideoDecoder(url: url)
         let shown = try shownTimestamps(url: url, trackNumber: decoder.track.number, at: times)
+        let toneMapper = try HDRToneMapper(track: decoder.track)
 
         var wanted = Set(shown.values)
         var pictures: [TimeInterval: CGImage] = [:]
@@ -148,7 +149,7 @@ extension MatroskaVideoDecoder {
             while wanted.contains(target), laterCount <= maximumReorderDepth, !Task.isCancelled,
                   let frame = try decoder.nextImage() {
                 if wanted.remove(frame.timestamp) != nil {
-                    pictures[frame.timestamp] = frame.cgImage
+                    pictures[frame.timestamp] = try toneMapper?.sdrImage(of: frame) ?? frame.cgImage
                 } else if frame.timestamp > target {
                     laterCount += 1
                 }
@@ -206,7 +207,7 @@ extension MatroskaVideoDecoder {
 
 public extension VideoFrameExtractor {
     /// ``SPFKVideo/VideoFrameExtractor/exactFrames(from:at:)`` with containers AVFoundation cannot
-    /// open read by the demuxer.
+    /// open read by the demuxer. A frame of an HDR file is SDR from either.
     ///
     /// - Throws: AVFoundation's error when neither reads the file, unlike
     ///   ``framesForAnyContainer(from:at:maximumSize:onImage:)``, and `CancellationError` when the

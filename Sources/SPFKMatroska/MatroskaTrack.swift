@@ -3,6 +3,7 @@
 import CoreGraphics
 import Foundation
 import SPFKMatroskaC
+import SPFKVisualBase
 
 /// One `TrackEntry` from a Matroska file's `Tracks` element.
 public struct MatroskaTrack: Hashable, Sendable, Identifiable {
@@ -63,6 +64,9 @@ public struct MatroskaTrack: Hashable, Sendable, Identifiable {
         /// usually `nil` - ``MatroskaTrack/frameRate`` derives the real answer.
         public let declaredFrameRate: Double?
 
+        /// The `Colour` element, `nil` when the file has none.
+        public let color: ColorCodePoints?
+
         /// A pixel dimension beyond what Core Media accepts reads as 0.
         init(
             pixelWidth: Int,
@@ -70,7 +74,8 @@ public struct MatroskaTrack: Hashable, Sendable, Identifiable {
             displayWidth: Int,
             displayHeight: Int,
             displayUnit: DisplayUnit,
-            declaredFrameRate: Double?
+            declaredFrameRate: Double?,
+            color: ColorCodePoints? = nil
         ) {
             let pixelRange = 0 ... Int(Int32.max)
             self.pixelWidth = pixelRange.contains(pixelWidth) ? pixelWidth : 0
@@ -79,6 +84,7 @@ public struct MatroskaTrack: Hashable, Sendable, Identifiable {
             self.displayHeight = displayHeight
             self.displayUnit = displayUnit
             self.declaredFrameRate = declaredFrameRate
+            self.color = color
         }
     }
 
@@ -199,7 +205,14 @@ extension MatroskaTrack {
                     displayWidth: Int(description.displayWidth),
                     displayHeight: Int(description.displayHeight),
                     displayUnit: DisplayUnit(Int(description.displayUnit)),
-                    declaredFrameRate: description.frameRate > 0 ? description.frameRate : nil
+                    declaredFrameRate: description.frameRate > 0 ? description.frameRate : nil,
+                    color: description.hasColor
+                        ? ColorCodePoints(
+                            primaries: Int(description.colorPrimaries),
+                            transfer: Int(description.transferCharacteristics),
+                            matrix: Int(description.matrixCoefficients)
+                        )
+                        : nil
                 )
             )
 

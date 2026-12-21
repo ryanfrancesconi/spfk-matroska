@@ -70,6 +70,14 @@ typedef NS_ENUM(NSInteger, MKVTrackType) {
 /// can tell "absent" from "computed".
 @property(nonatomic, readonly) double frameRate;
 
+/// Whether the track has a `Colour` element, without which the three color values below read as 0.
+@property(nonatomic, readonly) BOOL hasColor;
+
+/// H.273 code points, 2 for one the `Colour` element leaves out.
+@property(nonatomic, readonly) long long colorPrimaries;
+@property(nonatomic, readonly) long long transferCharacteristics;
+@property(nonatomic, readonly) long long matrixCoefficients;
+
 // MARK: - Audio, zero unless type == MKVTrackTypeAudio
 
 @property(nonatomic, readonly) double sampleRate;

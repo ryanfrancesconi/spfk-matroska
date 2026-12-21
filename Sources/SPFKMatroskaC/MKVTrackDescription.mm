@@ -146,6 +146,11 @@ static long long declaredContentEncodingCount(const mkvparser::Track *track) {
     return count;
 }
 
+/// `value`, or Matroska's default of "unspecified" for an element the file leaves out.
+static long long colorCodePoint(long long value) {
+    return value == mkvparser::Colour::kValueNotPresent ? 2 : value;
+}
+
 @implementation MKVTrackDescription
 
 - (instancetype)initWithTrack:(const mkvparser::Track *)track {
@@ -192,6 +197,13 @@ static long long declaredContentEncodingCount(const mkvparser::Track *track) {
         _displayHeight = video->GetDisplayHeight();
         _displayUnit = video->GetDisplayUnit();
         _frameRate = video->GetFrameRate();
+
+        if (const mkvparser::Colour *color = video->GetColour()) {
+            _hasColor = YES;
+            _colorPrimaries = colorCodePoint(color->primaries);
+            _transferCharacteristics = colorCodePoint(color->transfer_characteristics);
+            _matrixCoefficients = colorCodePoint(color->matrix_coefficients);
+        }
         break;
     }
     case mkvparser::Track::kAudio: {
