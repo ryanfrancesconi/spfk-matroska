@@ -5,6 +5,7 @@ import PackageDescription
 
 let package = Package(
     name: "spfk-matroska",
+    defaultLocalization: "en",
     platforms: [.macOS(.v15), .iOS(.v18)],
     products: [
         .library(
@@ -27,7 +28,8 @@ let package = Package(
                 .product(name: "SPFKBase", package: "spfk-base"),
                 .product(name: "SPFKVideo", package: "spfk-video"),
                 .product(name: "SPFKVisualBase", package: "spfk-visual-base"),
-            ]
+            ],
+            resources: [.process("Resources")]
         ),
         .target(
             name: "SPFKMatroskaC",

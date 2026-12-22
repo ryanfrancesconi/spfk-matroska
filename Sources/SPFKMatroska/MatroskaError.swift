@@ -45,27 +45,25 @@ extension MatroskaError {
 // MARK: - LocalizedError
 
 extension MatroskaError: LocalizedError {
-    /// Deliberately plain English rather than a localized string, matching `VideoEditError` - the
-    /// user-facing wording lives in the UI layer, which is where the catalogs are.
     public var errorDescription: String? {
         switch self {
         case let .unreadableFile(url):
-            "Could not open \(url.lastPathComponent)"
+            localized("Could not open \(url.lastPathComponent)")
 
         case let .notMatroska(url):
-            "\(url.lastPathComponent) is not a Matroska or WebM file"
+            localized("\(url.lastPathComponent) is not a Matroska or WebM file")
 
         case let .malformedSegment(url):
-            "\(url.lastPathComponent) has malformed Matroska headers"
+            localized("\(url.lastPathComponent) has malformed Matroska headers")
 
         case let .noTracks(url):
-            "\(url.lastPathComponent) contains no tracks"
+            localized("\(url.lastPathComponent) contains no tracks")
 
         case let .noSeekIndex(url):
-            "\(url.lastPathComponent) has no seek index"
+            localized("\(url.lastPathComponent) has no seek index")
 
         case let .invalidTimestamp(url):
-            "Cannot seek \(url.lastPathComponent) to a time that is not finite"
+            localized("Cannot seek \(url.lastPathComponent) to a time that is not finite")
         }
     }
 }
