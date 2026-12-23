@@ -1,6 +1,6 @@
 # spfk-matroska
 
-Matroska and WebM support for macOS, which AVFoundation does not open. It reads a file's tracks,
+Matroska and WebM support for macOS and iOS, which AVFoundation does not open. It reads a file's tracks,
 returns compressed frames as sample buffers, and decodes video through VideoToolbox. Parsing is
 built on [spfk-mkvparser](https://github.com/ryanfrancesconi/spfk-mkvparser); no codec is vendored.
 
@@ -9,7 +9,8 @@ built on [spfk-mkvparser](https://github.com/ryanfrancesconi/spfk-mkvparser); no
 - `VideoTrackReader.readAnyContainer(from:)`, `AudioTrackReader.readAnyContainer(from:)`,
   `VideoFrameExtractor.framesForAnyContainer` (filmstrips) and
   `VideoFrameExtractor.exactFramesForAnyContainer` (full-size stills) try AVFoundation first and fall back to the Matroska
-  demuxer, returning the same [spfk-video](https://github.com/ryanfrancesconi/spfk-video) types
+  demuxer, returning the same [spfk-video](https://github.com/ryanfrancesconi/spfk-video) types.
+  A full-size still of an HDR video is returned in SDR, as AVFoundation does
 - `MatroskaTrack.makeAudioStreamBasicDescription()` derives an audio track's stream description
   from the track itself
 
